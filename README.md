@@ -2,22 +2,12 @@
 
 ## Overview
 
-This project demonstrates a production-style, end-to-end ETL (Extract, Transform, Load) pipeline for historical weather data using **Python, Pandas, SQLite, SQL, and the Open-Meteo Archive API**.
+This project processes historical weather data from Germany through two workflows.
 
-The pipeline automatically extracts daily weather observations for multiple German cities, performs data cleaning and quality validation, stores analysis-ready datasets in both CSV and SQLite formats, validates the resulting database using SQL queries, generates analytical summaries, and produces publication-quality visualizations.
+- [Daily Open-Meteo ETL](#running-the-pipeline) loads validated city-level weather data into CSV and SQLite for SQL analysis and visualization.
+- [Hourly DWD rainfall](#dwd-hourly-rainfall-backfill) backfills station archives into SQLite. A [local PySpark job](#dwd-pyspark-and-parquet-pilot) processes the same archives, writes Parquet partitioned by UTC year and month, and uses Spark SQL to check monthly totals and coverage against SQLite.
 
-The project demonstrates practical data engineering principles including:
-
-- API integration
-- Modular software architecture
-- Configuration-driven workflows
-- Automated ETL orchestration
-- Data quality validation
-- SQL database management
-- Climate data analysis
-- Scientific visualization
-- Logging and reporting
-- Reproducible software development using Git and GitHub
+For the 2024 pilot, the Parquet output matched SQLite on **175,586 hourly records** and **240 station-month summaries** across **20 stations** and **12 monthly partitions**. Automated tests cover the backfill and Spark verification.
 
 ---
 
@@ -478,20 +468,54 @@ catalog and dates to the Spark job.
 
 ---
 
-# Future Enhancements
+# Roadmap
 
-Planned improvements include:
+The project aims to develop a scalable German rainfall data pipeline and a probabilistic machine learning model that estimates whether a weather station will record at least 10 mm of precipitation in the next 24 hours.
 
-- Interactive Streamlit dashboard
-- Plotly visualizations
-- Climate anomaly detection
-- Multi-year comparisons
-- Automated unit testing
-- Docker containerization
-- GitHub Actions CI/CD
-- PostgreSQL backend
-- Airflow orchestration
-- Cloud deployment
+## Large-Scale Data Engineering
+
+- Expand the DWD historical backfill toward 500 stations covering 2016–2025, subject to data availability and quality.
+- Benchmark CSV against partitioned Parquet using PySpark and Spark SQL.
+- Measure processing runtime, data scanned, observation coverage and query consistency.
+- Extend automated testing and introduce GitHub Actions for continuous integration.
+
+## Rainfall Prediction and Machine Learning
+
+- Build station-day features and prediction labels from verified hourly rainfall data.
+- Use historical precipitation, recent wet hours and seasonal characteristics as predictors.
+- Establish a station-and-month historical probability baseline.
+- Train and evaluate PySpark ML logistic regression and explore boosted tree models.
+- Use chronological training, validation and testing periods to prevent temporal leakage.
+- Evaluate predictive performance using precision–recall metrics and probability calibration.
+
+## Cloud Machine Learning and MLOps
+
+- Publish versioned feature datasets to Azure Storage.
+- Execute reproducible training jobs using Azure Machine Learning SDK v2.
+- Track experiments, model parameters and evaluation metrics using MLflow.
+- Register models that demonstrate improvement over the baseline.
+- Implement batch scoring and store predicted rainfall probabilities for downstream analytics.
+
+## Interactive Analytics
+
+- Develop a Streamlit dashboard using Plotly.
+- Visualize historical rainfall, station coverage and predicted rainfall probabilities.
+- Present model evaluation results and prediction limitations.
+
+Optional extensions include climate anomaly detection, Docker containerization, PostgreSQL, Airflow orchestration, distributed Azure Databricks benchmarks and broader cloud deployment.
+
+## Development Sequence
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| v1.0–v4.0 | Original ETL and climate analytics | Completed |
+| v5.0 | DWD hourly ingestion and PySpark pilot | Implemented · Tag pending |
+| v6.0 | Historical backfill and scaling benchmarks | Next milestone |
+| v7.0 | Rainfall prediction and ML evaluation | Planned |
+| v8.0 | Azure ML and MLOps | Planned |
+| v9.0 | Interactive analytics dashboard | Planned |
+
+We can prototype feature engineering using the existing 20-station dataset while developing the larger backfill. The final model evaluation should use the agreed multi-year chronological split.
 
 ---
 
