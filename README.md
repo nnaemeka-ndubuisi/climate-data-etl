@@ -2,35 +2,52 @@
 
 ## Overview
 
-This project processes historical weather data from Germany through two workflows.
+This project processes historical weather data from Germany through two complementary workflows and provides the foundation for a probabilistic next-day rainfall prediction model.
 
-- [Daily Open-Meteo ETL](#running-the-pipeline) loads validated city-level weather data into CSV and SQLite for SQL analysis and visualization.
-- [Hourly DWD rainfall](#dwd-hourly-rainfall-backfill) backfills station archives into SQLite. A [local PySpark job](#dwd-pyspark-and-parquet-pilot) processes the same archives, writes Parquet partitioned by UTC year and month, and uses Spark SQL to check monthly totals and coverage against SQLite.
+- **Daily Open-Meteo ETL:** Python and Pandas extract, clean and quality-check city-level weather data, store it in CSV and SQLite, and support SQL analysis and Matplotlib visualizations.
+- **Hourly DWD rainfall ETL:** Python backfills station observations into SQLite with archive provenance and coverage checks. PySpark processes the same source archives into partitioned Parquet and reconciles the results against SQLite.
 
-For the 2024 pilot, the Parquet output matched SQLite on **175,586 hourly records** and **240 station-month summaries** across **20 stations** and **12 monthly partitions**. Automated tests cover the backfill and Spark verification.
+### Current results
 
----
+| Metric | Daily Open-Meteo | Hourly DWD |
+| --- | ---: | ---: |
+| Observation period | 2024 | 2024 |
+| Locations | 5 cities | 20 stations |
+| Records loaded | 1,830 | 175,586 |
+| Verified Spark station-month summaries | — | 240 |
+| Parquet monthly partitions | — | 12 |
+
+**Current milestone:** v5.0 implementation complete; release tag pending.
+
+**Next objective:** scale the hourly rainfall backfill, benchmark CSV and Parquet workloads, and develop a model that estimates the probability of at least 10 mm of precipitation in the following 24 hours at a weather station.
 
 ## Contents
 
-- [Project goals](#project-goals), [technologies](#technologies), and [project structure](#project-structure)
-- [ETL architecture](#etl-architecture)
-- Daily weather · [Installation and ETL](#running-the-pipeline), [SQL analysis](#climate-analysis), and [visualizations](#climate-visualizations)
-- Hourly rainfall · [DWD backfill](#dwd-hourly-rainfall-backfill) and [PySpark and Parquet pilot](#dwd-pyspark-and-parquet-pilot)
-- [Roadmap](#roadmap), [development sequence](#development-sequence), and [license](#license)
+- [Project Goals](#project-goals)
+- [Technologies](#technologies)
+- [Project Structure](#project-structure)
+- [ETL Architecture](#etl-architecture)
+- [Installation and Setup](#installation-and-setup)
+- [Workflow 1 — Daily Open-Meteo ETL](#workflow-1--daily-open-meteo-etl)
+- [Workflow 2 — DWD Hourly Rainfall Backfill](#workflow-2--dwd-hourly-rainfall-backfill)
+- [PySpark and Parquet Processing](#pyspark-and-parquet-processing)
+- [Automated Testing](#automated-testing)
+- [Current Limitations](#current-limitations)
+- [Version History](#version-history)
+- [Roadmap](#roadmap)
+- [Data Sources and Attribution](#data-sources-and-attribution)
+- [License](#license)
 
----
+## Project Goals
 
-# Project Goals
+- Build reproducible ETL workflows for daily weather and hourly rainfall observations.
+- Apply automated quality checks, preserve source provenance and support repeatable historical backfills.
+- Store and query analysis-ready data using CSV, SQLite, SQL and partitioned Parquet.
+- Produce descriptive climate statistics, coverage reports and visualizations.
+- Benchmark larger PySpark workloads and prepare verified data for rainfall prediction.
+- Develop and evaluate reproducible probabilistic models and cloud ML workflows in subsequent releases.
 
-- Ingest and clean daily Open-Meteo data for five German cities, store it in CSV and SQLite, and produce SQL summaries and visualizations.
-- Backfill hourly DWD precipitation into SQLite with archive provenance, quality flags, and coverage checks.
-- Process the same DWD archives with PySpark, write Parquet partitioned by UTC year and month, and verify hourly records and station-month summaries against SQLite.
-- Scale the historical backfill and prepare verified rainfall data for the planned prediction experiments.
-
----
-
-# Technologies
+## Technologies
 
 | Category | Technologies |
 | --- | --- |
@@ -42,51 +59,20 @@ For the 2024 pilot, the Parquet output matched SQLite on **175,586 hourly record
 | Visualization | Matplotlib |
 | Testing | Python `unittest` |
 | Version control | Git, GitHub |
-| Planned ML and cloud | PySpark ML, Azure Machine Learning, MLflow |
+| Planned ML and cloud | PySpark ML, Azure Machine Learning, Azure Storage, MLflow |
 | Planned dashboard | Streamlit, Plotly |
 
----
-
-# Supported Cities
-
-The pipeline currently processes daily historical weather observations for:
-
-- Hannover
-- Berlin
-- Hamburg
-- Munich
-- Cologne
-
----
-
-# Climate Variables
-
-The ETL pipeline retrieves:
-
-- Daily Mean Temperature
-- Daily Maximum Temperature
-- Daily Minimum Temperature
-- Daily Precipitation
-
-Derived variables include:
-
-- Month
-- Year
-- City
-
----
-
-# Project Structure
+## Project Structure
 
 ```text
 climate-data-etl/
 ├── config/
 │   └── dwd_pilot.csv
-├── data/
+├── data/                          # Local generated data
 ├── docs/
-│   └── figures/
+│   └── figures/                   # Example charts
 ├── notebooks/
-├── outputs/
+├── outputs/                       # Local reports, logs and analyses
 ├── src/
 │   ├── analyze.py
 │   ├── config.py
@@ -111,440 +97,433 @@ climate-data-etl/
 └── .gitignore
 ```
 
-Local runs write data to `data/` and reports, logs, and analysis to `outputs/`.
-The example charts embedded below are stored in `docs/figures/`.
-
----
-
-# ETL Architecture
+## ETL Architecture
 
 ```mermaid
 flowchart TD
-    subgraph daily["Daily weather · Open-Meteo"]
-        api["Open-Meteo Archive API"] --> daily_etl["Python and Pandas ETL"]
-        daily_etl --> daily_csv["Raw and cleaned daily CSV"]
-        daily_etl --> daily_db["Daily data in SQLite"]
+    subgraph daily["Workflow 1: Daily Open-Meteo ETL"]
+        api["Open-Meteo Archive API"] --> extract["Extraction"]
+        extract --> raw["Raw CSV"]
+        raw --> transform["Pandas transformation"]
+        transform --> clean["Cleaned CSV"]
+        clean --> quality["Quality checks and warnings"]
+        quality --> daily_db["SQLite: weather_data"]
         daily_db --> report["Database validation and ETL report"]
         daily_db --> analysis["SQL analysis"]
         analysis --> plots["Matplotlib charts"]
         daily_db --> plots
     end
-
-    subgraph hourly["Hourly precipitation · DWD"]
-        archives["DWD station archives"] --> cache["ZIP cache"]
-        cache --> sqlite["Validated Python backfill to SQLite"]
-        cache --> spark["PySpark processing with shared archive validation"]
-        spark --> parquet["Parquet partitioned by UTC year and month"]
-        parquet --> reconcile["Hourly and Spark SQL station-month checks"]
-        sqlite --> reconcile
+    subgraph hourly["Workflow 2: Hourly DWD rainfall ETL"]
+        archives["DWD historical station ZIPs"] --> cache["Local archive cache"]
+        cache --> sqlite["Validated Python backfill"]
+        sqlite --> hourly_db["SQLite: DWD observations and provenance"]
+        hourly_db --> coverage["Coverage report"]
+        cache --> spark["PySpark with shared archive validation"]
+        spark --> parquet["Staged Parquet: UTC year and month"]
+        hourly_db --> reconcile["Hourly records and Spark SQL reconciliation"]
+        parquet --> reconcile
+        reconcile --> snapshot["Verified Parquet snapshot and verification report"]
     end
 ```
 
-`src/pipeline.py` runs the daily extraction, transformation, quality checks,
-loading, database validation, and ETL report. Run `src/analyze.py` and
-`src/visualize.py` separately to generate SQL summaries and charts.
+The workflows use separate databases and entry points. `pipeline.py` orchestrates the daily ETL and reporting; the analysis and visualization modules run separately. The DWD SQLite backfill provides the reference for verification of the Spark output.
 
----
+## Installation and Setup
 
-# Running the Pipeline
-
-From the repository root, create a Python environment, install the daily
-pipeline dependencies, and run the ETL.
+From the repository root, create and activate a Python environment:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+```
+
+The daily workflow uses the dependencies in `requirements.txt`. The DWD SQLite backfill uses the Python standard library. To run the PySpark workflow, use Python 3.10 or later and Java 17 or 21, and install the additional dependency:
+
+```bash
+python -m pip install -r requirements-spark.txt
+```
+
+Set `JAVA_HOME` to the installed Java runtime if necessary. Initial ingestion requires internet access; the DWD backfill can be repeated offline using cached archives.
+
+## Workflow 1 — Daily Open-Meteo ETL
+
+### Data Source and Coverage
+
+The Open-Meteo Historical Weather API supplies daily weather data for Hannover, Berlin, Hamburg, Munich and Cologne. The default configuration in `src/config.py` covers January 1 to December 31, 2024.
+
+| Variable | Unit / description |
+| --- | --- |
+| Daily mean temperature | °C |
+| Daily maximum temperature | °C |
+| Daily minimum temperature | °C |
+| Daily precipitation | mm |
+| City, month, year | Derived identifiers and date fields |
+
+### Running the Pipeline
+
+```bash
 python src/pipeline.py
 ```
 
-The ETL downloads daily weather data, saves raw and cleaned CSV files, loads
-SQLite, validates the database, and writes a run summary. The quality checks
-log warnings and the run continues to the load step.
+The pipeline extracts daily records, saves raw CSV files, transforms the data, runs quality checks, loads SQLite, validates the database and generates an ETL run summary.
 
-For the hourly jobs, see the [DWD backfill](#dwd-hourly-rainfall-backfill) and
-[PySpark setup](#dwd-pyspark-and-parquet-pilot).
+### Data Quality Validation
 
----
+| Check | Purpose |
+| --- | --- |
+| Missing values | Identify incomplete records |
+| Duplicate city-date records | Identify repeated observations |
+| Temperature consistency | Check minimum ≤ mean ≤ maximum |
+| Negative precipitation | Identify invalid negative values |
+| Expected row count | Check the expected number of daily records |
 
-# Climate Analysis
+The current daily quality checks log warnings rather than aborting the load. The default expected row count is 366 per city, corresponding to the 2024 leap year.
 
-After the daily ETL creates `data/weather.db`, run the SQL analysis.
+### SQLite Schema and Database Validation
 
-```bash
-python3 src/analyze.py
-```
-
-The analysis module automatically generates:
-
-- Average temperature by city
-- Annual precipitation by city
-- Warmest days
-- Coldest days
-- Monthly climate summary
-
-Outputs are saved to:
-
-```text
-outputs/analysis/
-```
-
----
-
-# Climate Visualizations
-
-After the SQL analysis generates its summaries, run the visualization script.
-
-```bash
-python3 src/visualize.py
-```
-
-The visualization module produces:
-
-### 1. Average Temperature by City
-
-- Bar Chart
-
-### 2. Annual Precipitation by City
-
-- Bar Chart
-
-### 3. Monthly Climate Dynamics
-
-- Dual-axis combination chart
-- Monthly precipitation
-- Monthly average temperature
-
-### 4. Temperature Profiles & Volatility
-
-- Box plots for:
-  - Mean Temperature
-  - Maximum Temperature
-  - Minimum Temperature
-
-### 5. Rainfall Distribution on Wet Days
-
-- Box plot of daily precipitation on days with more than 0 mm
-
-Figures are saved to:
-
-```text
-outputs/figures/
-```
-
-### Example visualizations
-
-![Bar chart of mean daily temperature by city in 2024](docs/figures/average_temperature_by_city.png)
-
-![Box plot of daily precipitation on wet days by city in 2024](docs/figures/rainfall_distribution_boxplot.png)
-
-The charts summarize 2024 daily data using the project's SQL and Matplotlib
-workflows. Source data are from the
-[Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
-under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-
----
-
-# Data Quality Validation
-
-Each processed dataset is automatically checked for:
-
-- Missing values
-- Duplicate city-date records
-- Temperature consistency
-- Negative precipitation
-- Expected row count
-
-Results are recorded in the pipeline logs. These checks report issues as warnings.
-
----
-
-# Database Validation
-
-After loading, SQLite validation confirms:
-
-- Database creation
-- Table existence
-- Column schema
-- Row count
-- Date range
-- Sample records
-
-Current database statistics:
-
-| Metric | Value |
-|---------|------:|
-| Cities | 5 |
-| Rows per city | 366 |
-| Total observations | 1,830 |
-
----
-
-# Logging
-
-The pipeline uses structured logging.
-
-Log file:
-
-```text
-outputs/logs/pipeline.log
-```
-
-Logged events include:
-
-- API requests
-- Extraction progress
-- Transformation
-- Quality checks
-- Database loading
-- Database validation
-- Analysis execution
-- Visualization generation
-- ETL completion
-
----
-
-# Automated ETL Report
-
-Each pipeline execution generates a summary report.
-
-Example:
-
-```text
-outputs/reports/etl_summary.txt
-```
-
-The report includes:
-
-- Run status
-- Cities processed
-- Rows processed
-- Rows loaded
-- Rows per city
-- Database table
-- Date range
-- Data quality summary
-- Timestamp
-
----
-
-# SQLite Schema
-
-Current table:
-
-```text
-weather_data
-```
+Database: `data/weather.db` · Table: `weather_data`
 
 | Column | Description |
-|---------|-------------|
-| date | Observation date |
-| mean_temp | Daily mean temperature |
-| max_temp | Daily maximum temperature |
-| min_temp | Daily minimum temperature |
-| precipitation | Daily precipitation |
-| city | Source city |
-| month | Extracted month |
-| year | Extracted year |
+| --- | --- |
+| `date` | Observation date |
+| `mean_temp` | Daily mean temperature (°C) |
+| `max_temp` | Daily maximum temperature (°C) |
+| `min_temp` | Daily minimum temperature (°C) |
+| `precipitation` | Daily precipitation (mm) |
+| `city` | City identifier |
+| `month` | Derived month |
+| `year` | Derived year |
 
----
+Database validation reports table availability, schema, row count, date range and sample records.
 
-# Completed Features
+### Logging and ETL Reporting
 
-## Version 1.0
+| Output | Location |
+| --- | --- |
+| Raw CSV files | `data/raw/` |
+| Cleaned CSV files | `data/processed/` |
+| SQLite database | `data/weather.db` |
+| Pipeline logs | `outputs/logs/pipeline.log` |
+| ETL summary | `outputs/reports/etl_summary.txt` |
 
-- Open-Meteo API integration
-- Basic ETL pipeline
-- SQLite loading
-- Database validation
+The run summary includes execution status, cities processed, rows processed and loaded, date range, quality-check counts and timestamp. Logging also covers the separately executed analysis and visualization modules.
 
-## Version 2.0
+### Climate Analysis
 
-- Configuration-driven workflow
-- Multi-city processing
-- Dynamic file naming
-- Reusable pipeline
-
-## Version 3.0
-
-- Structured logging
-- Data quality validation
-- ETL summary reporting
-
-## Version 4.0
-
-- SQL analytics module
-- Climate analysis queries
-- Publication-quality visualizations
-- Box plots
-- Automated reporting
-- Modular analytics workflow
-
----
-
-# DWD Hourly Rainfall Backfill
-
-The DWD backfill processes German weather station archives separately from the
-daily Open-Meteo pipeline. The default pilot uses 20 stations and calendar year
-2024, including Hannover. The station list pins the historical archive names in
-`config/dwd_pilot.csv`. The loader uses the Python standard library.
+After the daily ETL creates the SQLite database, run:
 
 ```bash
-python3 src/dwd_hourly.py
-python3 src/dwd_hourly.py --offline
-python3 -m unittest discover -s tests -v
+python src/analyze.py
 ```
 
-The first command downloads and caches each station ZIP under `data/raw/dwd/`.
-The second command reuses those ZIPs and should report `inserted_rows: 0` for the
-same database. Pass `--start YYYY-MM-DD` and `--end YYYY-MM-DD` to change the
-window. The start is inclusive and the end is exclusive. Use `--archives` to
-point to a different cache, `--db` to select the database, and `--catalog` to
-select another set of published station archives.
+The SQL analysis generates average temperature by city, annual precipitation by city, warmest days, coldest days and monthly climate summaries. CSV results are written to `outputs/analysis/`.
 
-The database contains one row per station and DWD reporting hour, along with
-archive SHA-256 hashes, source URLs and DWD quality levels. It checks each
-archive's metadata for UTC and millimetres. DWD's missing value marker becomes
-SQL `NULL` and zero rainfall remains a measured value. Invalid source records
-and archive revisions that change or withdraw a stored observation abort the
-batch. This applies to the selected stations and date window. The run summary reports missing
-measurements, absent hours and complete 24-hour station-days separately.
+### Climate Visualizations
+
+After generating the SQL summaries, run:
+
+```bash
+python src/visualize.py
+```
+
+| Figure | Chart type |
+| --- | --- |
+| Average Temperature by City | Bar chart |
+| Annual Precipitation by City | Bar chart |
+| Monthly Climate Dynamics | Dual-axis precipitation bars and temperature lines |
+| Temperature Profiles and Volatility | Box plots of daily mean, maximum and minimum temperatures |
+| Rainfall Distribution on Wet Days | Box plot of days with precipitation greater than 0 mm |
+
+Figures are saved to `outputs/figures/`.
+
+### Daily ETL Results
+
+| Metric | Value |
+| --- | ---: |
+| Observation year | 2024 |
+| Cities | 5 |
+| Daily records per city | 366 |
+| Total daily records | 1,830 |
+| SQL analytical outputs | 5 |
+| Generated figures | 5 |
+
+### Example Visualizations
+
+![Average temperature by city in 2024](docs/figures/average_temperature_by_city.png)
+
+![Daily precipitation distribution on wet days in 2024](docs/figures/rainfall_distribution_boxplot.png)
+
+Source: Open-Meteo Historical Weather API (CC BY 4.0). Charts summarize the daily 2024 dataset.
+
+## Workflow 2 — DWD Hourly Rainfall Backfill
+
+### Data Source and Station Coverage
+
+The Deutscher Wetterdienst (DWD) Climate Data Center provides historical hourly precipitation observations from German weather stations. The default pilot uses 20 stations, including Hannover, for calendar year 2024. The catalog `config/dwd_pilot.csv` pins station identifiers, names and archive filenames.
+
+| Variable | Description |
+| --- | --- |
+| `STATIONS_ID` | DWD station identifier |
+| `MESS_DATUM` | DWD reference hour in UTC, as verified by archive metadata |
+| `R1` | Hourly precipitation (mm) |
+| `QN_8` | DWD quality level |
+
+### Running the Backfill
+
+```bash
+python src/dwd_hourly.py
+```
+
+The backfill downloads and caches the station ZIP files, validates the archives, and writes observations and provenance into `data/dwd_rainfall.db`.
+
+Repeat the same load offline:
+
+```bash
+python src/dwd_hourly.py --offline
+```
+
+An identical rerun against the same database is expected to return `inserted_rows: 0`.
+
+| CLI argument | Purpose |
+| --- | --- |
+| `--catalog` | Select a station and archive catalog |
+| `--archives` | Select the local archive cache |
+| `--db` | Select the SQLite database |
+| `--start` | Inclusive UTC start date (`YYYY-MM-DD`) |
+| `--end` | Exclusive UTC end date (`YYYY-MM-DD`) |
+| `--offline` | Reuse cached archives without downloading |
+
+The default date window is `[2024-01-01, 2025-01-01)`. A different window requires catalogued archives covering that window.
+
+### Data Quality Validation
+
+| Check | Purpose |
+| --- | --- |
+| Archive and station identity | Validate station identifiers and source archive names |
+| Metadata | Confirm UTC reference hours and millimetre units for the requested period |
+| Schema and timestamps | Validate required source columns and hourly timestamps |
+| Duplicate observations | Reject duplicate station-hour records |
+| Precipitation values | Reject invalid values; map `-999` to SQL `NULL` and preserve measured zero |
+| Quality levels | Preserve valid DWD quality levels; map the missing marker to `NULL` |
+| Coverage | Count expected, reported, measured and absent hours separately |
+
+Invalid source records abort the batch. Missing measurements and absent hours are reported separately and are not treated as zero precipitation.
+
+### SQLite Schema
+
+Database: `data/dwd_rainfall.db`
+
+| Table / view | Purpose |
+| --- | --- |
+| `dwd_station` | Station identifiers and names |
+| `dwd_archive` | Archive SHA-256, station ID, source URL and size |
+| `dwd_hourly_precipitation` | Hourly observations, quality levels and source archive reference |
+| `dwd_monthly_precipitation` | Station-month rainfall and coverage summary (view) |
+
+Hourly observation schema:
+
+| Column | Description |
+| --- | --- |
+| `station_id` | DWD station identifier |
+| `observed_at_utc` | UTC observation reference timestamp |
+| `precipitation_mm` | Precipitation depth; nullable |
+| `quality_level` | DWD quality level; nullable |
+| `archive_sha256` | Reference to the source archive |
+
+The observation table uses a composite primary key of `station_id` and `observed_at_utc`.
+
+### Archive Provenance and Backfill Reliability
+
+- Source ZIPs are cached locally and their URLs, sizes and SHA-256 hashes are recorded.
+- Identical reruns do not insert duplicate station-hours.
+- Existing observations are checked against incoming records.
+- Archive revisions that change or withdraw a stored observation within the selected stations and date window abort the batch.
+- Failed observation batches roll back rather than partially loading incoming records.
+
+### SQL Analysis and Coverage Reporting
+
+Example monthly aggregation from the DWD SQLite database:
 
 ```sql
--- Run against data/dwd_rainfall.db.
 SELECT month_utc, reported_hours, measured_hours, recorded_mm
 FROM dwd_monthly_precipitation
 WHERE station_id = '02014'
 ORDER BY month_utc;
 ```
 
-Review `measured_hours` before using `recorded_mm` as a monthly total. Months
-with missing or absent hours may only have a partial total.
+Review coverage before interpreting `recorded_mm` as a monthly total. Months with missing measurements or absent hours may have only a partial total.
 
-The verified 2024 pilot loaded **175,586** of **175,680** possible station-hours.
-Of the loaded hours, **523** carried a missing measurement. **94** expected
-hours were absent. This left **7,275 complete station-days** for subsequent
-feature and label work.
+| Output | Location / format |
+| --- | --- |
+| Cached ZIP archives | `data/raw/dwd/hourly_precipitation/` |
+| SQLite observations and provenance | `data/dwd_rainfall.db` |
+| Backfill coverage summary | JSON printed to the terminal |
+| Monthly summaries | SQLite view `dwd_monthly_precipitation` |
 
-Source: Deutscher Wetterdienst, Climate Data Center, *Hourly station
-observations of precipitation for Germany*, v24.03. Data are licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the
-[DWD dataset description](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/DESCRIPTION_obsgermany_climate_hourly_precipitation_en.pdf)
-and the [historical archive](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/historical/).
+### DWD Pilot Results
 
----
+| Metric | Value |
+| --- | ---: |
+| Stations | 20 |
+| Observation year | 2024 |
+| Expected station-hours | 175,680 |
+| Ingested station-hours | 175,586 |
+| Measured precipitation observations | 175,063 |
+| Missing measurements | 523 |
+| Absent station-hours | 94 |
+| Measured coverage | 99.65% |
+| Expected station-days | 7,320 |
+| Complete measured station-days | 7,275 |
+| Additional rows on identical rerun | 0 |
 
-# DWD PySpark and Parquet Pilot
+Measured coverage is the number of non-null precipitation observations divided by expected station-hours. Complete station-days have 24 measured hourly values; model eligibility will additionally depend on historical feature coverage and correct rainfall interval alignment.
 
-This batch uses the same 20 DWD stations and 2024 window as the SQLite
-backfill. PySpark reads the cached ZIPs in parallel, reuses the archive
-validation rules, and writes hourly rows to Parquet partitioned by UTC year
-and month. SQLite is the reference for verification.
+## PySpark and Parquet Processing
 
-Use Python 3.10 or later and Java 17 or 21. Set `JAVA_HOME` to your installed
-Java runtime if needed. Install the extra dependency in your Python environment
-and make sure the DWD cache and SQLite baseline have been generated.
+### Running the Spark Pipeline
+
+After installing the Spark dependencies and generating the DWD cache and SQLite reference, run:
 
 ```bash
-python3 -m pip install -r requirements-spark.txt
-python3 src/dwd_hourly.py
-python3 src/dwd_spark.py
-python3 -m unittest discover -s tests -v
+python src/dwd_spark.py
 ```
 
-The Spark job runs locally with two worker threads. It reads the resulting
-Parquet back from disk and verifies every station-hour, including null rainfall
-values, quality levels, and source archive hashes. It also runs a Spark SQL
-monthly rollup and compares the precipitation totals and coverage counts to
-SQLite. The snapshot is published to `data/processed/dwd_hourly_parquet/` after
-both comparisons pass. That folder contains the `hourly/` Parquet dataset and
-`verification.json` with the observed counts and file layout.
+PySpark reads the cached ZIPs in parallel using the shared DWD archive validation rules. The pilot runs locally with two worker threads.
 
-The verified 2024 run matched **175,586 station-hours** and **240 station-month
-summaries**. Spark wrote one Parquet file per month across **12 partitions**.
+Use the same catalog and date window as the SQLite reference. For another run, use `--output` with a new directory. Existing snapshots are protected against accidental replacement.
 
-Use `--output` with a new directory for another run. Existing snapshots are
-protected against accidental replacement. For a different date window or
-station catalog, run the matching SQLite backfill first, then pass the same
-catalog and dates to the Spark job.
+### Parquet Storage and Partitioning
 
----
+The verified snapshot is published to `data/processed/dwd_hourly_parquet/`.
 
-# Roadmap
-
-The project aims to develop a scalable German rainfall data pipeline and a probabilistic machine learning model that estimates whether a weather station will record at least 10 mm of precipitation in the next 24 hours.
-
-## Large-Scale Data Engineering
-
-- Expand the DWD historical backfill toward 500 stations covering 2016–2025, subject to data availability and quality.
-- Benchmark CSV against partitioned Parquet using PySpark and Spark SQL.
-- Measure processing runtime, data scanned, observation coverage and query consistency.
-- Extend automated testing and introduce GitHub Actions for continuous integration.
-
-## Rainfall Prediction and Machine Learning
-
-- Build station-day features and prediction labels from verified hourly rainfall data.
-- Use historical precipitation, recent wet hours and seasonal characteristics as predictors.
-- Establish a station-and-month historical probability baseline.
-- Train and evaluate PySpark ML logistic regression and explore boosted tree models.
-- Use chronological training, validation and testing periods to prevent temporal leakage.
-- Evaluate predictive performance using precision–recall metrics and probability calibration.
-
-### Planned experimental design
-
-| Parameter | Specification |
+| Output | Description |
 | --- | --- |
-| Prediction unit | Station-day |
-| Forecast issue time | 00:00 UTC |
-| Prediction horizon | Next 24 hours |
-| Rainfall event threshold | At least 10 mm of total precipitation |
-| Training period | 2016–2021 |
-| Validation period | 2022–2023 |
-| Held-out testing period | 2024–2025 |
-| Label requirement | All 24 target hours measured |
-| Baseline | Station-month historical probability estimated from the training period |
-| Primary model | PySpark ML logistic regression |
-| Evaluation | PR-AUC, Brier score, and calibration |
+| `hourly/` | Hourly Parquet dataset partitioned by UTC year and month |
+| `verification.json` | Verification results, observation counts and file layout |
 
-Features will use only observations available at the time each forecast is
-issued. The validation period is for model selection and the 2024–2025 period
-is reserved for final evaluation.
+The pilot writes one Parquet file per month. The hourly records preserve station identifiers, observation timestamps, precipitation, quality levels and archive hashes.
 
-## Cloud Machine Learning and MLOps
+### Spark SQL and SQLite Reconciliation
 
-- Publish versioned feature datasets to Azure Storage.
-- Execute reproducible training jobs using Azure Machine Learning SDK v2.
-- Track experiments, model parameters and evaluation metrics using MLflow.
-- Register models that demonstrate improvement over the baseline.
-- Implement batch scoring and store predicted rainfall probabilities for downstream analytics.
+| Verification | Purpose |
+| --- | --- |
+| Parquet read-back | Verify the actual stored dataset |
+| Hourly record comparison | Match station-hours, rainfall values, nulls, quality levels and source hashes against SQLite |
+| Spark SQL monthly aggregation | Compare station-month totals and reported/measured hour counts against SQLite |
+| Snapshot publication | Publish the snapshot only after the comparisons pass |
 
-## Interactive Analytics
+### PySpark Pilot Results
 
-- Develop a Streamlit dashboard using Plotly.
-- Visualize historical rainfall, station coverage and predicted rainfall probabilities.
-- Present model evaluation results and prediction limitations.
+| Metric | Value |
+| --- | ---: |
+| Verified hourly records | 175,586 |
+| Verified station-month summaries | 240 |
+| Parquet monthly partitions | 12 |
+| Parquet files | 12 |
+| Local worker threads | 2 |
+| Hourly reconciliation | Passed |
+| Monthly aggregation reconciliation | Passed |
 
-Optional extensions include climate anomaly detection, Docker containerization, PostgreSQL, Airflow orchestration, distributed Azure Databricks benchmarks and broader cloud deployment.
+These results demonstrate correctness on the local pilot. They do not yet establish distributed processing performance or a performance advantage over CSV; those claims require controlled benchmarks.
 
-## Development Sequence
+## Automated Testing
+
+With the Spark dependencies and Java runtime available, run the test suite from the repository root:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+| Test module | Scope |
+| --- | --- |
+| `tests/test_dwd_hourly.py` | Hourly ingestion, validation, repeatability and rollback behavior |
+| `tests/test_dwd_spark.py` | Parquet verification against SQLite with spaces and a comma in the archive path |
+
+A separate manual check confirmed that altering a rainfall value in the SQLite reference causes Spark verification to fail before publishing the Parquet snapshot.
+
+The merged [DWD backfill PR](https://github.com/nnaemeka-ndubuisi/climate-data-etl/pull/1) and [PySpark PR](https://github.com/nnaemeka-ndubuisi/climate-data-etl/pull/2) document the pilot runs. The latter reports seven passing tests.
+
+## Current Limitations
+
+- Both default workflows cover 2024 only. Long-term trends and multi-year prediction evaluation require additional data.
+- The daily pipeline uses warning-only quality checks and a replace-then-append database load; stronger batch validation and recovery remain future improvements.
+- The DWD catalog and archive validation currently target the pilot configuration. Scaling requires catalog expansion and assessment of historical archive coverage, units and timestamp conventions.
+- Missing and absent DWD hours can lead to partial rainfall totals. Complete target and feature windows must be checked before model training.
+- Spark verification has been performed locally, not on a multi-worker cloud cluster. CSV/Parquet performance benchmarks are pending.
+- Rainfall prediction, Azure training, automated CI and the interactive dashboard are planned, not implemented.
+
+## Version History
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| v1.0–v4.0 | Original ETL and climate analytics | Completed |
-| v5.0 | DWD hourly ingestion and PySpark pilot | Implemented · Tag pending |
-| v6.0 | Historical backfill and scaling benchmarks | Next milestone |
-| v7.0 | Rainfall prediction and ML evaluation | Planned |
-| v8.0 | Azure ML and MLOps | Planned |
-| v9.0 | Interactive analytics dashboard | Planned |
+| v1.0 | Basic API extraction, transformation, SQLite loading and validation | Tagged |
+| v2.0 | Configuration-driven multi-city ETL | Tagged |
+| v3.0 | Logging, data quality checks and ETL reporting | Tagged |
+| v4.0 | SQL analytics and climate visualization | Tagged |
+| v5.0 | DWD hourly backfill, provenance, coverage, PySpark, Parquet and automated tests | Implemented; tag pending |
 
-We can prototype feature engineering using the existing 20-station dataset while developing the larger backfill. The final model evaluation should use the agreed multi-year chronological split.
+## Roadmap
 
----
+### v6.0 — Large-Scale Data Engineering
+
+- Expand the DWD historical backfill toward 500 stations covering 2016–2025, subject to archive availability and quality. The theoretical maximum is 43.8 million station-hours; report actual accepted counts and coverage.
+- Benchmark identical monthly rainfall and coverage queries on CSV and partitioned Parquet using PySpark and Spark SQL.
+- Verify equal results and report runtime, data scanned, storage layout and execution configuration.
+- Extend automated tests, introduce GitHub Actions CI and improve ingestion reliability where needed.
+
+### v7.0 — Rainfall Prediction and Machine Learning
+
+The research question is: **At 00:00 UTC, what is the probability that a station will record at least 10 mm of precipitation during the following 24 hours?** The 10 mm threshold is a project-defined event threshold, not an official severe-weather warning criterion.
+
+Build one training row per eligible station-day with past rainfall totals, recent wet hours and seasonal features. Confirm DWD rainfall accumulation intervals, reference-hour semantics and observation availability before aligning feature and label windows.
+
+| Parameter | Planned specification |
+| --- | --- |
+| Prediction unit | Station-day |
+| Forecast issue time | 00:00 UTC |
+| Prediction horizon | Following 24 hours |
+| Positive event | Total precipitation ≥ 10 mm |
+| Label requirement | All 24 target hours measured |
+| Training period | 2016–2021 |
+| Validation period | 2022–2023 |
+| Held-out testing period | 2024–2025 |
+| Baseline | Station-month historical event probability estimated from training data |
+| Primary model | PySpark ML logistic regression |
+| Candidate model | Boosted trees, if justified by validation results |
+| Evaluation | Precision–recall, PR-AUC, Brier score and calibration; report event prevalence |
+
+Use only observations available at forecast time. The existing 2024 pilot may be used for deterministic schema, coverage and feature-generation checks, not feature selection, model selection or tuning. Reserve the held-out period for final model evaluation. Fit baselines and preprocessing on training data and use validation for model selection. Document exclusions and any departures from this protocol.
+
+The planned rainfall-history model is a research baseline, not an operational meteorological forecast.
+
+### v8.0 — Azure ML and MLOps
+
+- Publish versioned feature snapshots to Azure Storage.
+- Run reproducible training as Azure Machine Learning SDK v2 command jobs.
+- Track dataset versions, parameters and evaluation metrics with MLflow.
+- Register a model if it demonstrates improvement over the baseline under the chosen evaluation criteria.
+- Implement batch scoring and write predicted probabilities to a table for downstream reporting.
+
+Cloud execution is subject to available Azure access and budget.
+
+### v9.0 — Interactive Analytics Dashboard
+
+- Develop a Streamlit dashboard using Plotly.
+- Explore historical rainfall, station coverage and prediction probabilities.
+- Present model evaluation results and communicate prediction limitations.
+
+Optional extensions include climate anomaly detection, Docker, PostgreSQL, Airflow, distributed Azure Databricks benchmarks and broader cloud deployment.
+
+## Data Sources and Attribution
+
+| Source | Description and license |
+| --- | --- |
+| [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) | Historical daily weather data; CC BY 4.0 |
+| [DWD historical hourly precipitation archive](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/historical/) | Deutscher Wetterdienst, Climate Data Center, *Hourly station observations of precipitation for Germany*, v24.03; CC BY 4.0 |
+
+See the [DWD dataset description](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/DESCRIPTION_obsgermany_climate_hourly_precipitation_en.pdf) for additional information. Data attribution is provided under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
 ## License
 
-The source code is licensed under the [MIT License](LICENSE).
-
-DWD observational data are licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Third-party data
-remain subject to their respective source licenses and attribution requirements.
+The source code is licensed under the [MIT License](LICENSE). Third-party data remain subject to their respective source licenses and attribution requirements.
