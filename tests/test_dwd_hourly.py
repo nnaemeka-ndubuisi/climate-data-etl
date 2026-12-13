@@ -73,6 +73,37 @@ class HourlyDwdTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT precipitation_mm FROM dwd_hourly_precipitation").fetchall(), [(1.0,)])
             self.assertEqual(connection.execute("SELECT count(*) FROM dwd_archive").fetchone(), (1,))
 
+    def test_archive_withdrawal_rolls_back_reimport(self):
+        station_id = "00001"
+        stations = {station_id: write_station(self.root, station_id, [
+            ("2024010100", "1"), ("2024010101", "2"),
+        ])}
+        load_batch(self.db, stations, self.root, START, END)
+
+        write_station(self.root, station_id, [("2024010100", "1"), ("2024010102", "3")])
+        with self.assertRaisesRegex(ValueError, "archive withdraws existing observation"):
+            load_batch(self.db, stations, self.root, START, END)
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            rows = connection.execute(
+                "SELECT observed_at_utc, precipitation_mm FROM dwd_hourly_precipitation "
+                "ORDER BY observed_at_utc"
+            ).fetchall()
+            self.assertEqual(rows, [("2024-01-01T00:00:00Z", 1.0), ("2024-01-01T01:00:00Z", 2.0)])
+            self.assertEqual(connection.execute("SELECT count(*) FROM dwd_archive").fetchone(), (1,))
+
+    def test_reimport_checks_only_requested_stations_and_dates(self):
+        stations = {
+            "00001": write_station(self.root, "00001", [
+                ("2024010100", "1"), ("2024010200", "2"),
+            ]),
+            "00002": write_station(self.root, "00002", [("2024010100", "3")]),
+        }
+        load_batch(self.db, stations, self.root, START, date(2024, 1, 3))
+
+        summary = load_batch(self.db, {"00001": stations["00001"]}, self.root, START, END)
+        self.assertEqual((summary["reported_hours"], summary["inserted_rows"]), (1, 0))
+
     def test_unconfirmed_utc_metadata_rejects_the_archive(self):
         stations = {
             "00001": write_station(self.root, "00001", [("2024010100", "1")], reference="in MEZ")

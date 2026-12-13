@@ -163,6 +163,9 @@ def load_batch(db, stations, archive_dir, start, end):
             CREATE TEMP TABLE incoming AS
             SELECT * FROM dwd_hourly_precipitation WHERE 0
         """)
+        connection.execute(
+            "CREATE UNIQUE INDEX temp.incoming_station_hour ON incoming (station_id, observed_at_utc)"
+        )
         for station_id, (name, filename) in stations.items():
             path = archive_dir / filename
             data = path.read_bytes()
@@ -194,6 +197,22 @@ def load_batch(db, stations, archive_dir, start, end):
         """).fetchone()
         if conflict:
             raise ValueError(f"archive revises existing observation {conflict[0]} at {conflict[1]}")
+        withdrawn = connection.execute("""
+            SELECT existing.station_id, existing.observed_at_utc
+            FROM dwd_hourly_precipitation AS existing
+            WHERE existing.station_id IN (SELECT DISTINCT station_id FROM incoming)
+              AND existing.observed_at_utc >= ?
+              AND existing.observed_at_utc < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM incoming
+                  WHERE incoming.station_id = existing.station_id
+                    AND incoming.observed_at_utc = existing.observed_at_utc
+              )
+            ORDER BY existing.station_id, existing.observed_at_utc
+            LIMIT 1
+        """, (f"{start}T00:00:00Z", f"{end}T00:00:00Z")).fetchone()
+        if withdrawn:
+            raise ValueError(f"archive withdraws existing observation {withdrawn[0]} at {withdrawn[1]}")
         inserted = connection.execute("""
             INSERT INTO dwd_hourly_precipitation
             SELECT * FROM incoming WHERE true

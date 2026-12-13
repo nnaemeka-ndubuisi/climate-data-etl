@@ -414,7 +414,8 @@ The database contains one row per station and DWD reporting hour, along with
 archive SHA-256 hashes, source URLs and DWD quality levels. It checks each
 archive's metadata for UTC and millimetres. DWD's missing value marker becomes
 SQL `NULL` and zero rainfall remains a measured value. Invalid source records
-and conflicting revisions abort the batch. The run summary reports missing
+and archive revisions that change or withdraw a stored observation abort the
+batch. This applies to the selected stations and date window. The run summary reports missing
 measurements, absent hours and complete 24-hour station-days separately.
 
 ```sql
