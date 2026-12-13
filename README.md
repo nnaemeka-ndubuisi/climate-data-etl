@@ -442,6 +442,42 @@ and the [historical archive](https://opendata.dwd.de/climate_environment/CDC/obs
 
 ---
 
+# DWD PySpark and Parquet Pilot
+
+This batch uses the same 20 DWD stations and 2024 window as the SQLite
+backfill. PySpark reads the cached ZIPs in parallel, reuses the archive
+validation rules, and writes hourly rows to Parquet partitioned by UTC year
+and month. SQLite is the reference for verification.
+
+Use Python 3.10 or later and Java 17 or 21. Set `JAVA_HOME` to your installed
+Java runtime if needed. Install the extra dependency in your Python environment
+and make sure the DWD cache and SQLite baseline have been generated.
+
+```bash
+python3 -m pip install -r requirements-spark.txt
+python3 src/dwd_hourly.py
+python3 src/dwd_spark.py
+python3 -m unittest discover -s tests -v
+```
+
+The Spark job runs locally with two worker threads. It reads the resulting
+Parquet back from disk and verifies every station-hour, including null rainfall
+values, quality levels, and source archive hashes. It also runs a Spark SQL
+monthly rollup and compares the precipitation totals and coverage counts to
+SQLite. The snapshot is published to `data/processed/dwd_hourly_parquet/` after
+both comparisons pass. That folder contains the `hourly/` Parquet dataset and
+`verification.json` with the observed counts and file layout.
+
+The verified 2024 run matched **175,586 station-hours** and **240 station-month
+summaries**. Spark wrote one Parquet file per month across **12 partitions**.
+
+Use `--output` with a new directory for another run. Existing snapshots are
+protected against accidental replacement. For a different date window or
+station catalog, run the matching SQLite backfill first, then pass the same
+catalog and dates to the Spark job.
+
+---
+
 # Future Enhancements
 
 Planned improvements include:
