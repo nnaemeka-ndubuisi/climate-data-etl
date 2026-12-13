@@ -11,32 +11,39 @@ For the 2024 pilot, the Parquet output matched SQLite on **175,586 hourly record
 
 ---
 
+## Contents
+
+- [Project goals](#project-goals), [technologies](#technologies), and [project structure](#project-structure)
+- [ETL architecture](#etl-architecture)
+- Daily weather · [Installation and ETL](#running-the-pipeline), [SQL analysis](#climate-analysis), and [visualizations](#climate-visualizations)
+- Hourly rainfall · [DWD backfill](#dwd-hourly-rainfall-backfill) and [PySpark and Parquet pilot](#dwd-pyspark-and-parquet-pilot)
+- [Roadmap](#roadmap), [development sequence](#development-sequence), and [license](#license)
+
+---
+
 # Project Goals
 
-- Extract historical weather observations from a public API
-- Automate data ingestion for multiple cities
-- Clean and transform raw datasets
-- Perform automated data quality validation
-- Store processed datasets in CSV and SQLite formats
-- Validate database integrity using SQL
-- Generate climate analytics using SQL queries
-- Produce publication-quality visualizations
-- Demonstrate reproducible ETL pipeline development
+- Ingest and clean daily Open-Meteo data for five German cities, store it in CSV and SQLite, and produce SQL summaries and visualizations.
+- Backfill hourly DWD precipitation into SQLite with archive provenance, quality flags, and coverage checks.
+- Process the same DWD archives with PySpark, write Parquet partitioned by UTC year and month, and verify hourly records and station-month summaries against SQLite.
+- Scale the historical backfill and prepare verified rainfall data for the planned prediction experiments.
 
 ---
 
 # Technologies
 
-- Python
-- Pandas
-- NumPy
-- Requests
-- SQLite
-- SQL
-- Matplotlib
-- Jupyter Notebook
-- Git
-- GitHub
+| Category | Technologies |
+| --- | --- |
+| Programming | Python |
+| Data processing | Pandas, PySpark |
+| Databases and querying | SQLite, SQL, Spark SQL |
+| Data storage | CSV, Apache Parquet |
+| Data sources | Open-Meteo Archive API, DWD Climate Data Center |
+| Visualization | Matplotlib |
+| Testing | Python `unittest` |
+| Version control | Git, GitHub |
+| Planned ML and cloud | PySpark ML, Azure Machine Learning, MLflow |
+| Planned dashboard | Streamlit, Plotly |
 
 ---
 
@@ -73,23 +80,18 @@ Derived variables include:
 
 ```text
 climate-data-etl/
-│
+├── config/
+│   └── dwd_pilot.csv
 ├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── weather.db
-│
-├── outputs/
-│   ├── analysis/
-│   ├── figures/
-│   ├── logs/
-│   └── reports/
-│
+├── docs/
+│   └── figures/
 ├── notebooks/
-│
+├── outputs/
 ├── src/
 │   ├── analyze.py
 │   ├── config.py
+│   ├── dwd_hourly.py
+│   ├── dwd_spark.py
 │   ├── extract.py
 │   ├── load.py
 │   ├── logger.py
@@ -99,84 +101,75 @@ climate-data-etl/
 │   ├── transform.py
 │   ├── validate.py
 │   └── visualize.py
-│
-├── README.md
+├── tests/
+│   ├── test_dwd_hourly.py
+│   └── test_dwd_spark.py
 ├── requirements.txt
+├── requirements-spark.txt
+├── README.md
+├── LICENSE
 └── .gitignore
 ```
+
+Local runs write data to `data/` and reports, logs, and analysis to `outputs/`.
+The example charts embedded below are stored in `docs/figures/`.
 
 ---
 
 # ETL Architecture
 
-```text
-                 config.py
-                      │
-                      ▼
-         Open-Meteo Archive API
-                      │
-                      ▼
-                extract.py
-                      │
-                      ▼
-                Raw CSV Files
-                      │
-                      ▼
-              transform.py
-                      │
-                      ▼
-          Data Quality Validation
-              (quality.py)
-                      │
-                      ▼
-            Clean CSV Files
-                      │
-                      ▼
-                 load.py
-                      │
-                      ▼
-            SQLite Database
-                      │
-                      ▼
-             validate.py
-                      │
-                      ▼
-             analyze.py (SQL)
-                      │
-                      ▼
-            visualize.py
-                      │
-                      ▼
-      Reports • Analysis • Figures
+```mermaid
+flowchart TD
+    subgraph daily["Daily weather · Open-Meteo"]
+        api["Open-Meteo Archive API"] --> daily_etl["Python and Pandas ETL"]
+        daily_etl --> daily_csv["Raw and cleaned daily CSV"]
+        daily_etl --> daily_db["Daily data in SQLite"]
+        daily_db --> report["Database validation and ETL report"]
+        daily_db --> analysis["SQL analysis"]
+        analysis --> plots["Matplotlib charts"]
+        daily_db --> plots
+    end
+
+    subgraph hourly["Hourly precipitation · DWD"]
+        archives["DWD station archives"] --> cache["ZIP cache"]
+        cache --> sqlite["Validated Python backfill to SQLite"]
+        cache --> spark["PySpark processing with shared archive validation"]
+        spark --> parquet["Parquet partitioned by UTC year and month"]
+        parquet --> reconcile["Hourly and Spark SQL station-month checks"]
+        sqlite --> reconcile
+    end
 ```
 
-The complete workflow is orchestrated automatically by `pipeline.py`.
+`src/pipeline.py` runs the daily extraction, transformation, quality checks,
+loading, database validation, and ETL report. Run `src/analyze.py` and
+`src/visualize.py` separately to generate SQL summaries and charts.
 
 ---
 
 # Running the Pipeline
 
-Execute the ETL pipeline:
+From the repository root, create a Python environment, install the daily
+pipeline dependencies, and run the ETL.
 
 ```bash
-python3 src/pipeline.py
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python src/pipeline.py
 ```
 
-The pipeline automatically performs:
+The ETL downloads daily weather data, saves raw and cleaned CSV files, loads
+SQLite, validates the database, and writes a run summary. The quality checks
+log warnings and the run continues to the load step.
 
-1. Extract weather observations from the Open-Meteo Archive API
-2. Save raw CSV files
-3. Clean and transform datasets
-4. Perform automated quality validation
-5. Load data into SQLite
-6. Validate the database
-7. Generate an ETL run summary
+For the hourly jobs, see the [DWD backfill](#dwd-hourly-rainfall-backfill) and
+[PySpark setup](#dwd-pyspark-and-parquet-pilot).
 
 ---
 
 # Climate Analysis
 
-Run SQL-based analyses:
+After the daily ETL creates `data/weather.db`, run the SQL analysis.
 
 ```bash
 python3 src/analyze.py
@@ -200,7 +193,7 @@ outputs/analysis/
 
 # Climate Visualizations
 
-Generate visualizations:
+After the SQL analysis generates its summaries, run the visualization script.
 
 ```bash
 python3 src/visualize.py
@@ -229,16 +222,26 @@ The visualization module produces:
   - Maximum Temperature
   - Minimum Temperature
 
-### 5. Heavy Rainfall Distribution
+### 5. Rainfall Distribution on Wet Days
 
-- Box plot of precipitation
-- Rainy days only
+- Box plot of daily precipitation on days with more than 0 mm
 
 Figures are saved to:
 
 ```text
 outputs/figures/
 ```
+
+### Example visualizations
+
+![Bar chart of mean daily temperature by city in 2024](docs/figures/average_temperature_by_city.png)
+
+![Box plot of daily precipitation on wet days by city in 2024](docs/figures/rainfall_distribution_boxplot.png)
+
+The charts summarize 2024 daily data using the project's SQL and Matplotlib
+workflows. Source data are from the
+[Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ---
 
@@ -252,7 +255,7 @@ Each processed dataset is automatically checked for:
 - Negative precipitation
 - Expected row count
 
-Results are recorded in the pipeline logs.
+Results are recorded in the pipeline logs. These checks report issues as warnings.
 
 ---
 
@@ -367,7 +370,6 @@ weather_data
 - Structured logging
 - Data quality validation
 - ETL summary reporting
-- Production-ready pipeline
 
 ## Version 4.0
 
@@ -488,6 +490,26 @@ The project aims to develop a scalable German rainfall data pipeline and a proba
 - Use chronological training, validation and testing periods to prevent temporal leakage.
 - Evaluate predictive performance using precision–recall metrics and probability calibration.
 
+### Planned experimental design
+
+| Parameter | Specification |
+| --- | --- |
+| Prediction unit | Station-day |
+| Forecast issue time | 00:00 UTC |
+| Prediction horizon | Next 24 hours |
+| Rainfall event threshold | At least 10 mm of total precipitation |
+| Training period | 2016–2021 |
+| Validation period | 2022–2023 |
+| Held-out testing period | 2024–2025 |
+| Label requirement | All 24 target hours measured |
+| Baseline | Station-month historical probability estimated from the training period |
+| Primary model | PySpark ML logistic regression |
+| Evaluation | PR-AUC, Brier score, and calibration |
+
+Features will use only observations available at the time each forecast is
+issued. The validation period is for model selection and the 2024–2025 period
+is reserved for final evaluation.
+
 ## Cloud Machine Learning and MLOps
 
 - Publish versioned feature datasets to Azure Storage.
@@ -519,6 +541,10 @@ We can prototype feature engineering using the existing 20-station dataset while
 
 ---
 
-# License
+## License
 
-This repository is intended for educational, research, and portfolio purposes.
+The source code is licensed under the [MIT License](LICENSE).
+
+DWD observational data are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Third-party data
+remain subject to their respective source licenses and attribution requirements.
