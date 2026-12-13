@@ -390,7 +390,58 @@ weather_data
 
 ---
 
-# Future Enhancements (Version 5.0)
+# DWD Hourly Rainfall Backfill
+
+The DWD backfill processes German weather station archives separately from the
+daily Open-Meteo pipeline. The default pilot uses 20 stations and calendar year
+2024, including Hannover. The station list pins the historical archive names in
+`config/dwd_pilot.csv`. The loader uses the Python standard library.
+
+```bash
+python3 src/dwd_hourly.py
+python3 src/dwd_hourly.py --offline
+python3 -m unittest discover -s tests -v
+```
+
+The first command downloads and caches each station ZIP under `data/raw/dwd/`.
+The second command reuses those ZIPs and should report `inserted_rows: 0` for the
+same database. Pass `--start YYYY-MM-DD` and `--end YYYY-MM-DD` to change the
+window. The start is inclusive and the end is exclusive. Use `--archives` to
+point to a different cache, `--db` to select the database, and `--catalog` to
+select another set of published station archives.
+
+The database contains one row per station and DWD reporting hour, along with
+archive SHA-256 hashes, source URLs and DWD quality levels. It checks each
+archive's metadata for UTC and millimetres. DWD's missing value marker becomes
+SQL `NULL` and zero rainfall remains a measured value. Invalid source records
+and conflicting revisions abort the batch. The run summary reports missing
+measurements, absent hours and complete 24-hour station-days separately.
+
+```sql
+-- Run against data/dwd_rainfall.db.
+SELECT month_utc, reported_hours, measured_hours, recorded_mm
+FROM dwd_monthly_precipitation
+WHERE station_id = '02014'
+ORDER BY month_utc;
+```
+
+Review `measured_hours` before using `recorded_mm` as a monthly total. Months
+with missing or absent hours may only have a partial total.
+
+The verified 2024 pilot loaded **175,586** of **175,680** possible station-hours.
+Of the loaded hours, **523** carried a missing measurement. **94** expected
+hours were absent. This left **7,275 complete station-days** for subsequent
+feature and label work.
+
+Source: Deutscher Wetterdienst, Climate Data Center, *Hourly station
+observations of precipitation for Germany*, v24.03. Data are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the
+[DWD dataset description](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/DESCRIPTION_obsgermany_climate_hourly_precipitation_en.pdf)
+and the [historical archive](https://opendata.dwd.de/climate_environment/CDC/observations_germany/climate/hourly/precipitation/historical/).
+
+---
+
+# Future Enhancements
 
 Planned improvements include:
 
