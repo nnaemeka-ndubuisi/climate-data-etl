@@ -122,7 +122,8 @@ def plot_temperature_profiles(df, figures_path):
     for ax, (column, title) in zip(axes, temperature_columns):
         data = [df[df["city"] == city][column] for city in cities]
 
-        ax.boxplot(data, labels=[city.title() for city in cities])
+        ax.boxplot(data)
+        ax.set_xticks(range(1, len(cities) + 1), [city.title() for city in cities])
         ax.set_title(title)
         ax.set_xlabel("City")
         ax.tick_params(axis="x", rotation=30)
@@ -145,11 +146,11 @@ def plot_rainfall_distribution(df, figures_path):
     data = [rainy_days[rainy_days["city"] == city]["precipitation"] for city in cities]
 
     plt.figure(figsize=(10, 6))
-    plt.boxplot(data, labels=[city.title() for city in cities])
-    plt.title("Heavy Rainfall Distribution by City (Rainy Days Only, 2024)")
+    plt.boxplot(data)
+    plt.title("Rainfall Distribution on Wet Days by City (2024)")
     plt.xlabel("City")
     plt.ylabel("Daily precipitation on rainy days (mm)")
-    plt.xticks(rotation=30)
+    plt.xticks(range(1, len(cities) + 1), [city.title() for city in cities], rotation=30)
     plt.tight_layout()
 
     plt.savefig(figures_path / "rainfall_distribution_boxplot.png", dpi=300)
