@@ -16,22 +16,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(importlib.util.find_spec("pyspark"), "PySpark is an optional dependency")
 class SparkDwdTest(unittest.TestCase):
-    def test_archive_path_with_spaces_matches_sqlite(self):
+    def test_archive_paths_with_spaces_and_a_comma_match_sqlite(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            archives = folder / "cached station archives"
+            archives = folder / "cached station archives, 2024"
             archives.mkdir()
-            station_id = "00001"
-            name, filename = write_station(archives, station_id, [
-                ("2024010100", "0"), ("2024010101", "-999"),
-            ])
+            stations = {
+                "00001": write_station(archives, "00001", [
+                    ("2024010100", "0"), ("2024010101", "-999"),
+                ]),
+                "00002": write_station(archives, "00002", [("2024010100", "3")]),
+            }
             catalog = folder / "stations.csv"
             with catalog.open("w", newline="", encoding="utf-8") as file:
                 writer = csv.writer(file)
                 writer.writerow(("station_id", "station_name", "archive"))
-                writer.writerow((station_id, name, filename))
+                writer.writerows((station_id, *station) for station_id, station in stations.items())
             baseline = folder / "rainfall.db"
-            load_batch(baseline, {station_id: (name, filename)}, archives, START, END)
+            load_batch(baseline, stations, archives, START, END)
 
             output = folder / "snapshot"
             result = subprocess.run(
@@ -45,6 +47,7 @@ class SparkDwdTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             report = json.loads((output / "verification.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["station_hours_matched"], 2)
-            self.assertEqual(report["station_months_matched"], 1)
+            self.assertEqual(report["stations"], 2)
+            self.assertEqual(report["station_hours_matched"], 3)
+            self.assertEqual(report["station_months_matched"], 2)
             self.assertEqual(report["parquet_partitions"], 1)

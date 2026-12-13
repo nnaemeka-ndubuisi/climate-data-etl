@@ -127,9 +127,11 @@ def build_snapshot(catalog, archives, baseline, output, start, end):
     spark.sparkContext.setLogLevel("WARN")
     try:
         spark.sparkContext.addPyFile(str(Path(__file__).with_name("dwd_hourly.py").resolve()))
-        # Hadoop expects local paths without URI-escaped spaces.
-        archives_rdd = spark.sparkContext.binaryFiles(
-            ",".join(str(path) for path in paths), minPartitions=len(paths)
+        archives_rdd = (
+            spark.read.format("binaryFile")
+            .load([str(path) for path in paths])
+            .select("path", "content")
+            .rdd
         )
         parse = partial(parse_archive, station_by_filename=station_by_filename, start=start, end=end)
         observations = spark.createDataFrame(archives_rdd.flatMap(parse), schema=INPUT_SCHEMA)
